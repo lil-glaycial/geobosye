@@ -1,4 +1,5 @@
 const { renderText } = require("./content-text");
+const { normalizeNewsData } = require("./news-data");
 const esc = (value) =>
   String(value ?? "").replace(
     /[&<>"']/g,
@@ -12,15 +13,16 @@ function publishedNews(db) {
     .prepare("SELECT * FROM items WHERE type='news' AND published=1")
     .all()
     .map((row) => ({
-      ...JSON.parse(row.data),
+      ...normalizeNewsData(JSON.parse(row.data), row),
       id: row.id,
-      updatedAt: row.updated_at,
+      recordUpdatedAt: row.updated_at,
     }))
     .sort(
       (a, b) =>
-        a.sort - b.sort ||
-        b.publishedDate.localeCompare(a.publishedDate) ||
+        (Number(a.sort) || 0) - (Number(b.sort) || 0) ||
+        b.publishedAt.localeCompare(a.publishedAt) ||
         b.updatedAt.localeCompare(a.updatedAt) ||
+        b.recordUpdatedAt.localeCompare(a.recordUpdatedAt) ||
         a.id.localeCompare(b.id),
     );
 }
@@ -36,9 +38,23 @@ function publicNewsBody(item) {
     .replace(/^- 发布时间：.*$/gm, "")
     .replace(/^- 原文图片：.*$/gm, "")
     .replace(/^\[在微信公众号中阅读原文\]\([^\n]+\)\s*$/m, "")
-    .replace(/^本文为博士园官网历史文章索引，正文与图片以微信公众号原文为准。\s*$/m, "")
+    .replace(
+      /^本文为博士园官网历史文章索引，正文与图片以微信公众号原文为准。\s*$/m,
+      "",
+    )
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+function newsCover(item) {
+  for (const line of publicNewsBody(item).split(/\r?\n/)) {
+    const image = line
+      .trim()
+      .match(/^!\[[^\]]*\]\((\/?(?:assets|uploads)\/[a-zA-Z0-9_.-]+)\)$/);
+    if (image) return image[1].replace(/^\//, "");
+  }
+  return /^\/?(?:assets|uploads)\/[a-zA-Z0-9_.-]+$/.test(item.image || "")
+    ? item.image.replace(/^\//, "")
+    : "";
 }
 function newsPages(db) {
   return [
@@ -58,17 +74,18 @@ function newsPages(db) {
       article: true,
       news: true,
       showSources: false,
-      publishedAt: item.publishedDate,
+      newsMeta: {
+        author: String(item.author || "").trim() || "博士园",
+        publishedAt: item.publishedAt,
+        updatedAt: item.updatedAt,
+      },
+      publishedAt: item.publishedAt,
       modifiedAt: item.updatedAt,
       body:
-        (item.image
-          ? `<figure class="content-photo"><img src="/${esc(item.image)}" alt="${esc(item.title)}"></figure>`
-          : "") +
-        renderText(publicNewsBody(item)).replace(/src="(assets|uploads)\//g, 'src="/$1/') +
-        (item.sourceUrl
-          ? `<p class="content-source-link"><a href="${esc(item.sourceUrl)}" rel="noopener" target="_blank">阅读完整资讯 <svg class="icon-arrow-up-right" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#arrow-up-right"></use></svg></a></p>`
-          : "") +
-        '<p><a href="/news">← 返回品牌资讯</a></p>',
+        renderText(publicNewsBody(item)).replace(
+          /src="(assets|uploads)\//g,
+          'src="/$1/',
+        ) + '<p><a href="/news">← 返回品牌资讯</a></p>',
     })),
   ];
 }
@@ -100,10 +117,10 @@ function newsListing(db, value) {
     listing: `<main id="main" class="brand-news-main"><section class="brand-news-heading"><div class="brand-news-container"><nav class="content-breadcrumb" aria-label="面包屑"><a href="/">首页</a><span> / </span>${page > 1 ? `<a href="/news">品牌资讯</a><span> / </span><span aria-current="page">第 ${page} 页</span>` : '<span aria-current="page">品牌资讯</span>'}</nav><p class="eyebrow">BOSYE JOURNAL / 品牌记录</p><h1>品牌 <strong>资讯</strong></h1><p class="brand-news-intro">与博士园一起，探索毛发健康与美好生活。<br>记录品牌故事，分享科研探索与专业养护理念。</p><p class="brand-news-count">第 ${page} / ${pages} 页，共 ${items.length} 篇。</p></div></section><div class="brand-news-container brand-news-results"><div class="brand-news-section-title"><div><p class="eyebrow">LATEST STORIES</p><h2>品牌新知 · 与你分享</h2></div><span>关于品牌的每一步，都在这里</span></div><div class="brand-news-grid">${
       items
         .slice((page - 1) * 12, page * 12)
-        .map(
-          (item) =>
-            `<a class="brand-news-card" href="/news/${esc(item.id)}">${item.image ? `<div class="brand-news-cover"><img src="/${esc(item.image)}" alt="" loading="lazy"><span>品牌资讯</span></div>` : ""}<div class="brand-news-card-body"><h2>${esc(item.title)}</h2><span class="brand-news-read">阅读全文 <span aria-hidden="true"><svg class="icon-arrow-up-right" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#arrow-up-right"></use></svg></span></span></div></a>`,
-        )
+        .map((item) => {
+          const cover = newsCover(item);
+          return `<a class="brand-news-card" href="/news/${esc(item.id)}">${cover ? `<div class="brand-news-cover"><img src="/${esc(cover)}" alt="" loading="lazy"><span>品牌资讯</span></div>` : ""}<div class="brand-news-card-body"><h2>${esc(item.title)}</h2><span class="brand-news-read">阅读全文 <span aria-hidden="true"><svg class="icon-arrow-up-right" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#arrow-up-right"></use></svg></span></span></div></a>`;
+        })
         .join("") ||
       '<div class="brand-news-empty"><h2>暂无品牌资讯</h2><p>更多品牌动态，敬请期待。</p></div>'
     }</div>${pages > 1 ? `<nav class="brand-news-pagination" aria-label="资讯分页">${links.join("")}</nav>` : ""}</div></main>`,

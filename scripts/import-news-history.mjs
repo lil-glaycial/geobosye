@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
+import newsData from "../server/news-data.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dataDir = path.resolve(process.env.DATA_DIR || path.join(root, "data"));
@@ -32,7 +33,7 @@ try {
       const id = `wechat-news-${String(item.sequence).padStart(3, "0")}`;
       const summary = item.title;
       const body = "";
-      const data = {
+      const data = newsData.normalizeNewsData({
         title: item.title,
         summary,
         body,
@@ -43,9 +44,15 @@ try {
         publishedAt: item.publishedAt,
         imageCount: item.imageCount,
         sourceUrl: item.sourceUrl,
-      };
-      added += insert.run(id, "news", JSON.stringify(data), 1, now, now)
-        .changes;
+      });
+      added += insert.run(
+        id,
+        "news",
+        JSON.stringify(data),
+        1,
+        now,
+        now,
+      ).changes;
     }
     // Keep the six editorial demo cards available after the imported history.
     db.prepare(
@@ -53,7 +60,9 @@ try {
     ).run();
     return added;
   })();
-  console.log(`已导入 ${added} 篇历史品牌资讯（共 ${source.items.length} 条清单）。`);
+  console.log(
+    `已导入 ${added} 篇历史品牌资讯（共 ${source.items.length} 条清单）。`,
+  );
   console.log(`数据库备份：${backupPath}`);
 } finally {
   db.close();

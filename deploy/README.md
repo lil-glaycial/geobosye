@@ -15,10 +15,10 @@
 
 服务器安装路径：
 
-| 域名 | 证书链 | 私钥 |
-| --- | --- | --- |
-| `bosye.com`、`www.bosye.com`、`wap.bosye.com` | `/etc/letsencrypt/live/bosye.com/fullchain.pem` | `/etc/letsencrypt/live/bosye.com/privkey.pem` |
-| `bosyejm.com`、`www.bosyejm.com` | `/etc/letsencrypt/live/www.bosyejm.com/fullchain.pem` | `/etc/letsencrypt/live/www.bosyejm.com/privkey.pem` |
+| 域名                                          | 证书链                                                | 私钥                                                |
+| --------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------- |
+| `bosye.com`、`www.bosye.com`、`wap.bosye.com` | `/etc/letsencrypt/live/bosye.com/fullchain.pem`       | `/etc/letsencrypt/live/bosye.com/privkey.pem`       |
+| `bosyejm.com`、`www.bosyejm.com`              | `/etc/letsencrypt/live/www.bosyejm.com/fullchain.pem` | `/etc/letsencrypt/live/www.bosyejm.com/privkey.pem` |
 
 `live/` 下的文件由 Certbot 以符号链接管理，实际版本保存在 `/etc/letsencrypt/archive/`。不要手动覆盖这些文件；证书和私钥不存入代码仓库。
 
@@ -67,3 +67,13 @@
 - `/app/data` 继续使用原 `bosye-data` 数据卷。发布前数据库备份及原容器配置保存于 `/var/backups/bosye/baidu-analytics-20261126/`；发布后公共内容与门店接口数据哈希保持一致。
 - `npm test` 全部 24 项通过，独立候选容器的页面、隐私说明及后台隔离检查通过。
 - 五个官网域名共 35 项 HTTPS、加载器、CSP、公开内页与后台隔离检查通过。真实 Chrome 浏览器分别从 `www.bosye.com` 首页、`wap.bosye.com` 资料中心和 `www.bosyejm.com` 联系页确认在线咨询入口可见，点击后打开电脑或手机聊天页，百度统计访问上报返回 HTTP 200；未发现页面脚本错误、CSP 拦截或资源请求失败，独立后台浏览器未发出百度请求。验收未发送聊天消息。
+
+## 品牌资讯编辑优化（2026-12-10）
+
+- 后台品牌资讯顶部统一为作者、发布时间、最后更新时间，两个日期均可编辑。删除原文链接、来源账号、原文图片数、展示图片及重复发布日期输入。
+- 正文支持在光标处粘贴、上传或从图库插入图片，多图依次上传并保留原顺序；上传及保存期间保护正文和表单，失败后保留已有输入。
+- 品牌资讯 CSV 模板同步为 `作者,发布时间*,最后更新时间,资讯标题*,资讯摘要*,资讯正文*,排序,发布状态`；最后更新时间留空时采用发布时间，旧模板仍可导入。
+- 官网详情标题下显示作者、发布时间和最后更新。列表封面优先取正文首张图片，旧封面保留兼容；历史来源账号映射为作者，实际编辑审计时间独立保存。
+- 线上镜像为 `bosye-website:20261210-news-editor`，宿主源码目录 `/srv/bosye/releases/20261210-news-editor/`，运行代码位于 `bosye-web` 容器 `/app/`。依赖锁文件未变，发布构建复用上一生产镜像的 Linux 依赖。
+- 继续使用原 `bosye-data` 数据卷。发布前数据库、容器配置和数据核对结果位于 `/var/backups/bosye/news-editor-20261210/`；切换前后资讯等内容、设置、媒体、账号及角色表哈希一致，公开资料与门店接口哈希一致。
+- `npm test` 全部 24 项通过；品牌资讯浏览器验收覆盖多图粘贴、失败恢复、日期保存回读、只读权限、导入说明及电脑/手机布局，原有图库回归检查通过。隔离候选容器验证新版与历史资讯、正文图片及后台资源后完成生产切换。

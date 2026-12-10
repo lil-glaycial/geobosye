@@ -20,6 +20,29 @@
           hour12: false,
         })
       : "—";
+  const shanghaiDate = (value = new Date()) => {
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return "";
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Shanghai",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      })
+        .formatToParts(parsed)
+        .map((part) => [part.type, part.value]),
+    );
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  };
+  const newsPublishedDate = (item) =>
+    String(item.publishedAt || item.publishedDate || "").slice(0, 10);
+  const newsUpdatedDate = (item) =>
+    /^\d{4}-\d{2}-\d{2}$/.test(item.updatedAt || "")
+      ? item.updatedAt
+      : item.updatedAt
+        ? shanghaiDate(item.updatedAt)
+        : newsPublishedDate(item);
   const state = {
     user: null,
     csrf: "",
@@ -53,7 +76,8 @@
   let timer,
     modalCloseAllowed = true,
     lastFocus = null,
-    onModalSubmit = null;
+    onModalSubmit = null,
+    newsEditor = null;
   const picker = {
     field: null,
     homeTarget: null,
@@ -63,6 +87,7 @@
     busy: false,
     loading: false,
     request: 0,
+    newsTarget: null,
   };
   function toast(message) {
     $("#adminToast").textContent = message;
@@ -294,11 +319,16 @@
               : "",
         ) +
         table(
-          ["名称", "简介 / 地址", "状态", "更新时间", "操作"],
-          d.items.map(
-            (i) =>
-              `<tr><td><b>${esc(i.name || i.title)}</b></td><td class="wrap-cell">${esc(i.address || i.summary)}</td><td>${status(i.published ? "已发布" : "草稿")}</td><td>${date(i.updatedAt)}</td><td><button class="text-btn" data-action="edit" data-id="${i.id}">${can(view + ".write") ? "编辑" : "查看"}</button>${can(view + ".write") ? `<button class="text-btn danger" data-action="delete" data-id="${i.id}">删除</button>` : ""}</td></tr>`,
-          ),
+          view === "news"
+            ? ["资讯标题", "作者", "发布时间", "最后更新时间", "状态", "操作"]
+            : ["名称", "简介 / 地址", "状态", "更新时间", "操作"],
+          d.items.map((i) => {
+            const cells =
+              view === "news"
+                ? `<td><b>${esc(i.title)}</b><small class="cell-sub">${esc(i.summary)}</small></td><td>${esc(i.author ?? i.account ?? "") || "—"}</td><td>${esc(newsPublishedDate(i)) || "—"}</td><td>${esc(newsUpdatedDate(i)) || "—"}</td><td>${status(i.published ? "已发布" : "草稿")}</td>`
+                : `<td><b>${esc(i.name || i.title)}</b></td><td class="wrap-cell">${esc(i.address || i.summary)}</td><td>${status(i.published ? "已发布" : "草稿")}</td><td>${date(i.updatedAt)}</td>`;
+            return `<tr>${cells}<td><button class="text-btn" data-action="edit" data-id="${i.id}">${can(view + ".write") ? "编辑" : "查看"}</button>${can(view + ".write") ? `<button class="text-btn danger" data-action="delete" data-id="${i.id}">删除</button>` : ""}</td></tr>`;
+          }),
         );
     } else if (view === "users") {
       const d = await api("admin/users");
@@ -1021,6 +1051,188 @@
       : '<span class="image-field-empty"><b aria-hidden="true">＋</b>点击选择图片</span>';
     field.querySelector('[data-action="clear-image"]').hidden = !url;
   }
+  const newsBodyLimit = 30000;
+  const localNewsImage = (url) =>
+    /^\/?(?:assets|uploads)\/[a-zA-Z0-9_.-]+$/.test(url || "");
+  function newsBodyField(value, editable) {
+    return `<section class="news-body-editor" data-news-body-editor>${field("body", "资讯正文", value, "textarea", true, newsBodyLimit).replace("<textarea ", '<textarea id="newsBody" aria-describedby="newsBodyHelp newsImageStatus" ')}<div class="news-body-toolbar">${editable && can("media.write") ? '<button type="button" class="outline-btn" data-action="news-upload-image">↑ 上传正文图片</button><input id="newsBodyUpload" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>' : ""}${editable && can("media.read") ? '<button type="button" class="outline-btn" data-action="news-choose-image">从图库插入图片</button>' : ""}<span class="news-body-count" id="newsBodyCount"></span></div><p class="modal-note" id="newsBodyHelp">正文支持 Markdown 标题、列表和图片。${editable && can("media.write") ? "可直接 Ctrl / Cmd + V 粘贴图片，也可一次上传多张；每张限 5 MB，支持 JPG、PNG、WEBP。" : editable ? "当前账号没有上传图片权限，可使用已有本站图片路径。" : ""}图片会插入光标位置；图片格式为 ![图片说明](/uploads/文件名.png)，请单独占一行。</p><p class="news-image-status" id="newsImageStatus" role="status" aria-live="polite"></p><div class="news-body-images"><h3>正文图片预览</h3><div class="news-body-image-grid" id="newsBodyImages"></div></div></section>`;
+  }
+  function updateNewsBodyPreview(editor = newsEditor) {
+    if (!editor || !editor.textarea.isConnected) return;
+    const body = editor.textarea.value;
+    editor.form.querySelector("#newsBodyCount").textContent =
+      `${body.length.toLocaleString()} / ${newsBodyLimit.toLocaleString()} 字`;
+    const images = [];
+    let unsupported = 0;
+    for (const line of body.split(/\r?\n/)) {
+      const match = line.trim().match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+      if (!match) continue;
+      if (!localNewsImage(match[2])) {
+        unsupported++;
+        continue;
+      }
+      images.push({ label: match[1], url: "/" + match[2].replace(/^\//, "") });
+    }
+    editor.form.querySelector("#newsBodyImages").innerHTML = images.length
+      ? images
+          .map(
+            (image, index) =>
+              `<figure><img src="${esc(image.url)}" alt="${esc(image.label || `正文图片 ${index + 1}`)}" loading="lazy"><figcaption>${index + 1}. ${esc(image.label || "正文图片")}</figcaption></figure>`,
+          )
+          .join("")
+      : '<p class="modal-note">正文中的本站图片将在这里按顺序显示。</p>';
+    if (unsupported)
+      editor.form
+        .querySelector("#newsBodyImages")
+        .insertAdjacentHTML(
+          "beforeend",
+          `<p class="news-image-warning">有 ${unsupported} 张图片使用了非本站路径，官网不会显示。请上传图片或从图库插入。</p>`,
+        );
+  }
+  function newsImageMessage(message, failed = false, editor = newsEditor) {
+    if (!editor?.form.isConnected) return;
+    const status = editor.form.querySelector("#newsImageStatus");
+    status.textContent = message;
+    status.classList.toggle("is-error", failed);
+  }
+  const newsSelection = (editor) => ({
+    start: editor.textarea.selectionStart,
+    end: editor.textarea.selectionEnd,
+  });
+  function newsImageSnippet(text, selection, images) {
+    const before = text.slice(0, selection.start);
+    const after = text.slice(selection.end);
+    const markdown = images
+      .map((image) => {
+        if (!localNewsImage(image.url))
+          throw new Error("图片地址无效，请重新选择本站图片。");
+        const label = String(image.name || "正文图片")
+          .replace(/[\[\]()\r\n]/g, " ")
+          .trim()
+          .slice(0, 80);
+        return `![${label || "正文图片"}](/${image.url.replace(/^\//, "")})`;
+      })
+      .join("\n\n");
+    return `${before && !before.endsWith("\n\n") ? (before.endsWith("\n") ? "\n" : "\n\n") : ""}${markdown}${after.startsWith("\n\n") ? "" : after.startsWith("\n") ? "\n" : "\n\n"}`;
+  }
+  function insertNewsImages(editor, selection, images) {
+    if (newsEditor !== editor || !editor.textarea.isConnected || !images.length)
+      return;
+    const textarea = editor.textarea;
+    const snippet = newsImageSnippet(textarea.value, selection, images);
+    if (
+      textarea.value.length -
+        (selection.end - selection.start) +
+        snippet.length >
+      newsBodyLimit
+    )
+      throw new Error(
+        "插入图片后正文将超过 30,000 字，请先精简正文；已上传图片仍可在图库中选择。",
+      );
+    textarea.setRangeText(snippet, selection.start, selection.end, "end");
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    textarea.focus();
+  }
+  function setNewsImageBusy(editor, busy) {
+    editor.busy = busy;
+    if (newsEditor !== editor || !editor.form.isConnected) return;
+    editor.textarea.readOnly = busy || editor.saving || !editor.editable;
+    editor.form.querySelectorAll("input,select,textarea").forEach((control) => {
+      if (control !== editor.textarea && control.id !== "newsBodyUpload")
+        control.disabled = editor.saving || !editor.editable;
+    });
+    editor.form
+      .querySelectorAll(
+        '[type="submit"], [data-action="news-upload-image"], [data-action="news-choose-image"], #newsBodyUpload',
+      )
+      .forEach((control) => (control.disabled = busy || editor.saving));
+    $("#modalClose").disabled = busy || editor.saving;
+  }
+  async function uploadNewsImages(files, selection, clipboard = false) {
+    const editor = newsEditor;
+    if (!editor?.editable || !can("articles.write")) return;
+    if (!can("media.write"))
+      return newsImageMessage(
+        "当前账号没有上传图片权限，请联系管理员开通媒体上传权限。",
+        true,
+      );
+    if (editor.busy || editor.saving)
+      return newsImageMessage("图片正在上传或资讯正在保存，请稍候。", true);
+    const images = Array.from(files);
+    if (!images.length) return;
+    const predicted = images.map((file) => ({
+      name: file.name,
+      url: "uploads/00000000-0000-0000-0000-000000000000.webp",
+    }));
+    if (
+      editor.textarea.value.length -
+        (selection.end - selection.start) +
+        newsImageSnippet(editor.textarea.value, selection, predicted).length >
+      newsBodyLimit
+    )
+      return newsImageMessage(
+        "正文接近 30,000 字上限，插入这些图片将超出限制，请先精简正文。",
+        true,
+      );
+    const uploaded = [],
+      errors = [];
+    setNewsImageBusy(editor, true);
+    try {
+      for (let index = 0; index < images.length; index++) {
+        if (newsEditor !== editor || !editor.form.isConnected) break;
+        let file = images[index];
+        newsImageMessage(
+          `正在上传第 ${index + 1} / ${images.length} 张图片，请稍候…`,
+          false,
+          editor,
+        );
+        try {
+          if (clipboard) {
+            const ext = {
+              "image/jpeg": "jpg",
+              "image/png": "png",
+              "image/webp": "webp",
+            }[file.type];
+            if (!ext) throw new Error("仅支持粘贴 JPG、PNG 或 WEBP 图片。");
+            file = new File([file], `粘贴图片-${index + 1}.${ext}`, {
+              type: file.type,
+            });
+          }
+          const image = await uploadImage(file);
+          if (!localNewsImage(image.url))
+            throw new Error("服务返回了无效图片地址，请重试。");
+          uploaded.push({ ...image, name: file.name });
+        } catch (error) {
+          errors.push(`第 ${index + 1} 张：${error.message}`);
+        }
+      }
+      insertNewsImages(editor, selection, uploaded);
+      newsImageMessage(
+        `${uploaded.length ? `已按顺序插入 ${uploaded.length} 张图片。保存资讯后应用到官网。` : "未插入图片。"}${errors.length ? ` ${errors.join("；")}` : ""}`,
+        errors.length > 0,
+        editor,
+      );
+    } catch (error) {
+      newsImageMessage(error.message, true, editor);
+    } finally {
+      setNewsImageBusy(editor, false);
+      if (newsEditor === editor) editor.textarea.focus();
+    }
+  }
+  function setupNewsEditor(editable) {
+    const textarea = $("#newsBody");
+    newsEditor = {
+      textarea,
+      form: textarea.closest("form") || $("#modalBody"),
+      editable,
+      busy: false,
+      saving: false,
+      dirty: false,
+      publishedDate: $("#modalBody [name=publishedAt]").value,
+      updatedDateTouched: false,
+    };
+    updateNewsBodyPreview();
+  }
   const imageInfo = (image) =>
     `${image?.url.startsWith("uploads/") ? "本地上传" : "品牌素材"}${image?.size ? ` · ${(image.size / 1024).toFixed(0)} KB` : ""}`;
   function renderMediaPicker() {
@@ -1063,9 +1275,14 @@
         button.setAttribute("aria-pressed", String(active));
       });
   }
-  async function openMediaPicker(field = null, image = null) {
+  async function openMediaPicker(
+    field = null,
+    image = null,
+    newsTarget = null,
+  ) {
     picker.opener = document.activeElement;
     picker.field = field;
+    picker.newsTarget = newsTarget;
     picker.selected =
       field?.querySelector('[name="image"]')?.value ||
       field?.querySelector('input[type="hidden"]')?.value ||
@@ -1084,9 +1301,15 @@
     $("#mediaPickerError").textContent = "";
     $("#mediaPickerFile").value = "";
     $("#mediaPickerUpload").textContent = "↑ 上传本地图片";
-    $("#mediaPickerTitle").textContent = field ? "选择展示图片" : "图片预览";
+    $("#mediaPickerTitle").textContent = newsTarget
+      ? "插入正文图片"
+      : field
+        ? "选择展示图片"
+        : "图片预览";
     $("#mediaPickerDescription").textContent = field
-      ? "选择图库图片，或上传本地图片。确认后返回编辑内容。"
+      ? newsTarget
+        ? "选择本站图片，确认后插入正文光标位置。"
+        : "选择图库图片，或上传本地图片。确认后返回编辑内容。"
       : "浏览图库与查看大图，也可上传新图片。";
     $("#mediaPickerUpload").hidden = !can("media.write");
     $("#mediaPickerUpload").disabled = picker.loading;
@@ -1134,6 +1357,7 @@
     picker.opener?.focus();
     picker.field = null;
     picker.homeTarget = null;
+    picker.newsTarget = null;
   }
   async function uploadImage(file) {
     if (file.size > 5 * 1024 * 1024)
@@ -1149,6 +1373,7 @@
     return api("admin/media", { method: "POST", body: data });
   }
   function showModal(title, content, onSubmit, closeAllowed = true) {
+    newsEditor = null;
     lastFocus = document.activeElement;
     modalCloseAllowed = closeAllowed;
     onModalSubmit = onSubmit;
@@ -1159,6 +1384,7 @@
       Boolean($("#modalBody").querySelector("#bulkImportPreview")),
     );
     $("#modalClose").hidden = !closeAllowed;
+    $("#modalClose").disabled = false;
     $("#editorModal").hidden = false;
     $("#editorModal").classList.add("open");
     document.body.style.overflow = "hidden";
@@ -1170,6 +1396,16 @@
   }
   function closeModal(force = false) {
     if (!modalCloseAllowed && !force) return;
+    if (!force && (newsEditor?.busy || newsEditor?.saving)) {
+      newsImageMessage("图片正在上传或资讯正在保存，请稍候再关闭。", true);
+      return;
+    }
+    if (
+      !force &&
+      newsEditor?.dirty &&
+      !confirm("品牌资讯有尚未保存的修改，确定放弃并关闭吗？")
+    )
+      return;
     closeMediaPicker(force);
     $("#editorModal").classList.remove("open");
     $("#editorModal .admin-modal").classList.remove("bulk-import-modal");
@@ -1177,6 +1413,7 @@
     document.body.style.overflow = "";
     lastFocus?.focus();
     onModalSubmit = null;
+    newsEditor = null;
   }
   const form = (content, button = "保存") =>
     `<form id="editorForm">${content}<p class="form-error" role="alert"></p><button class="primary-action" type="submit">${button}</button></form>`;
@@ -1219,18 +1456,15 @@
       endpoint: "admin/news/import",
       permission: "articles.write",
       description:
-        "按模板填写品牌资讯，一次导入多条内容。发布日期必填，原文发布时间请使用 YYYY-MM-DDTHH:mm 格式；发布列填写“是”或“否”。",
+        "按模板填写品牌资讯，一次导入多条内容。发布时间必填，日期使用 YYYY-MM-DD；最后更新时间留空时默认与发布时间相同。正文可使用 Markdown，图片请填写本站 /assets/ 或 /uploads/ 图片路径，并单独占一行；发布状态填写“是”或“否”。",
       columns: [
+        ["author", "作者", false],
+        ["publishedAt", "发布时间", true],
+        ["updatedAt", "最后更新时间", false],
         ["title", "资讯标题", true],
         ["summary", "资讯摘要", true],
         ["body", "资讯正文", true],
-        ["publishedDate", "发布日期", true],
-        ["image", "展示图片", false],
         ["sort", "排序", false],
-        ["account", "来源账号", false],
-        ["publishedAt", "原文发布时间", false],
-        ["imageCount", "原文图片数", false],
-        ["sourceUrl", "微信公众号原文链接", false],
         ["published", "发布状态", false],
       ],
     },
@@ -1455,6 +1689,7 @@
     }
     if (["stores", "services", "products", "articles", "news"].includes(view)) {
       const i = item || { sort: 0, image: "", published: false };
+      const write = can(view + ".write");
       let fields = "";
       if (view === "stores")
         fields =
@@ -1498,50 +1733,33 @@
           field("body", "文章正文", i.body, "textarea", true, 30000);
       if (view === "news")
         fields =
-          field("title", "资讯标题", i.title, "text", true, 150) +
           field(
-            "publishedDate",
-            "发布日期",
-            i.publishedDate ||
-              new Intl.DateTimeFormat("en-CA", {
-                timeZone: "Asia/Shanghai",
-                year: "numeric",
-                month: "2-digit",
-                day: "2-digit",
-              }).format(new Date()),
+            "author",
+            "作者",
+            i.author ?? i.account ?? "",
+            "text",
+            false,
+            80,
+          ) +
+          field(
+            "publishedAt",
+            "发布时间",
+            newsPublishedDate(i) || shanghaiDate(),
             "date",
             true,
           ) +
+          field(
+            "updatedAt",
+            "最后更新时间",
+            newsUpdatedDate(i) || newsPublishedDate(i) || shanghaiDate(),
+            "date",
+            false,
+          ) +
+          field("title", "资讯标题", i.title, "text", true, 150) +
           field("summary", "资讯摘要", i.summary, "textarea", true, 240) +
-          field(
-            "body",
-            "资讯正文（支持 Markdown 标题、列表和图片）",
-            i.body,
-            "textarea",
-            true,
-            30000,
-          ) +
-          field("account", "来源账号", i.account, "text", false, 80) +
-          field(
-            "publishedAt",
-            "原文发布时间",
-            i.publishedAt,
-            "text",
-            false,
-            16,
-          ) +
-          field("imageCount", "原文图片数", i.imageCount, "number", false, 3) +
-          field(
-            "sourceUrl",
-            "微信公众号原文链接",
-            i.sourceUrl,
-            "url",
-            false,
-            500,
-          );
-      const write = can(view + ".write");
+          newsBodyField(i.body, write);
       fields +=
-        imageField(i.image, write) +
+        (view === "news" ? "" : imageField(i.image, write)) +
         field("sort", "排序（数值越小越靠前）", i.sort, "number", true) +
         `<label class="check-row"><input name="published" type="checkbox" ${i.published ? "checked" : ""}>发布到官网</label>`;
       showModal(
@@ -1552,20 +1770,46 @@
           delete data.published;
           data.sort = Number(data.sort);
           if (view === "news") {
-            if (data.imageCount === "") delete data.imageCount;
-            else data.imageCount = Number(data.imageCount);
-            for (const key of ["account", "publishedAt", "sourceUrl"])
-              if (data[key] === "") delete data[key];
+            if (newsEditor?.busy)
+              throw new Error("图片仍在上传，请等待全部上传完成后再保存。");
+            if (data.body.length > newsBodyLimit)
+              throw new Error("资讯正文不能超过 30,000 字，请精简后保存。");
+            data = {
+              author: data.author || "",
+              publishedAt: data.publishedAt,
+              updatedAt: data.updatedAt || data.publishedAt,
+              title: data.title,
+              summary: data.summary,
+              body: data.body,
+              sort: data.sort,
+            };
           }
-          await api("admin/" + view + (item ? "/" + item.id : ""), {
-            method: item ? "PUT" : "POST",
-            body: { data, published },
-          });
-          closeModal();
-          toast("已保存，官网内容同步更新");
-          navigate(state.returnView === "website" ? "website" : view, false);
+          const editor = view === "news" ? newsEditor : null;
+          if (editor) {
+            editor.saving = true;
+            setNewsImageBusy(editor, false);
+          }
+          try {
+            await api("admin/" + view + (item ? "/" + item.id : ""), {
+              method: item ? "PUT" : "POST",
+              body: { data, published },
+            });
+            if (editor) {
+              editor.dirty = false;
+              editor.saving = false;
+            }
+            closeModal();
+            toast("已保存，官网内容同步更新");
+            navigate(state.returnView === "website" ? "website" : view, false);
+          } finally {
+            if (editor) {
+              editor.saving = false;
+              setNewsImageBusy(editor, false);
+            }
+          }
         },
       );
+      if (view === "news") setupNewsEditor(write);
       if (!write)
         $("#modalBody")
           .querySelectorAll("input,select,textarea")
@@ -1742,6 +1986,29 @@
         else if (action === "home-collection-down" && row.nextElementSibling)
           row.nextElementSibling.after(row);
         syncHomeCollection(block);
+      } else if (action === "news-upload-image") {
+        if (
+          !newsEditor?.editable ||
+          !can("media.write") ||
+          newsEditor.busy ||
+          newsEditor.saving
+        )
+          return;
+        newsEditor.selection = newsSelection(newsEditor);
+        $("#newsBodyUpload").click();
+      } else if (action === "news-choose-image") {
+        if (
+          !newsEditor?.editable ||
+          !can("media.read") ||
+          newsEditor.busy ||
+          newsEditor.saving
+        )
+          return;
+        await openMediaPicker(
+          newsEditor.form.querySelector("[data-news-body-editor]"),
+          null,
+          { editor: newsEditor, selection: newsSelection(newsEditor) },
+        );
       } else if (action === "choose-image") {
         const field = btn.closest(".image-field");
         const activeView =
@@ -1853,6 +2120,10 @@
       const el = e.target,
         btn = el.querySelector('button[type="submit"],button.primary-action'),
         errorEl = el.querySelector(".form-error");
+      if (newsEditor?.form === el && (newsEditor.busy || newsEditor.saving)) {
+        errorEl.textContent = "图片正在上传或资讯正在保存，请稍候。";
+        return;
+      }
       if (btn) btn.disabled = true;
       errorEl.textContent = "";
       try {
@@ -1961,16 +2232,62 @@
       } catch (error) {
         errorEl.textContent = error.message;
       } finally {
-        if (btn) btn.disabled = false;
+        if (btn)
+          btn.disabled =
+            newsEditor?.form === el && (newsEditor.busy || newsEditor.saving);
       }
     }
   });
   document.addEventListener("input", (e) => {
+    if (newsEditor?.editable && newsEditor.form.contains(e.target)) {
+      newsEditor.dirty = true;
+      if (e.target === newsEditor.textarea) updateNewsBodyPreview();
+    }
     const editor = e.target.closest("[data-page-editor]");
     if (editor && e.target.type !== "checkbox")
       editor.querySelector('input[type="checkbox"]').checked = true;
   });
+  document.addEventListener("paste", (e) => {
+    if (!newsEditor || e.target !== newsEditor.textarea) return;
+    const files = [...(e.clipboardData?.items || [])]
+      .filter((item) => item.kind === "file")
+      .map((item) => item.getAsFile())
+      .filter(Boolean);
+    if (!files.length) return;
+    e.preventDefault();
+    if (!newsEditor.editable || !can("articles.write")) return;
+    uploadNewsImages(files, newsSelection(newsEditor), true);
+  });
+  window.addEventListener("beforeunload", (e) => {
+    if (!newsEditor?.dirty && !newsEditor?.busy) return;
+    e.preventDefault();
+    e.returnValue = "";
+  });
   document.addEventListener("change", async (e) => {
+    if (newsEditor?.editable && newsEditor.form.contains(e.target)) {
+      if (e.target.id !== "newsBodyUpload") newsEditor.dirty = true;
+      if (e.target.name === "updatedAt") newsEditor.updatedDateTouched = true;
+      if (e.target.name === "publishedAt") {
+        const updated = newsEditor.form.querySelector('[name="updatedAt"]');
+        if (
+          !updated.value ||
+          (!newsEditor.updatedDateTouched &&
+            updated.value === newsEditor.publishedDate)
+        )
+          updated.value = e.target.value;
+        newsEditor.publishedDate = e.target.value;
+      }
+    }
+    if (e.target.id === "newsBodyUpload") {
+      const files = Array.from(e.target.files || []);
+      e.target.value = "";
+      if (newsEditor && files.length)
+        await uploadNewsImages(
+          files,
+          newsEditor.selection || newsSelection(newsEditor),
+        );
+      return;
+    }
     if (e.target.id === "bulkImportFile") {
       const file = e.target.files[0];
       if (!file) return;
@@ -2088,7 +2405,25 @@
   });
   $("#mediaPickerConfirm").addEventListener("click", () => {
     if (!picker.field?.isConnected || picker.busy || !picker.selected) return;
-    if (picker.homeTarget) {
+    if (picker.newsTarget) {
+      const { editor, selection } = picker.newsTarget;
+      if (editor !== newsEditor || !editor.editable || !can("media.read"))
+        return;
+      const image = picker.items.find((item) => item.url === picker.selected);
+      try {
+        insertNewsImages(editor, selection, [image]);
+        closeMediaPicker();
+        editor.textarea.focus();
+        newsImageMessage(
+          "图片已插入正文，保存资讯后应用到官网。",
+          false,
+          editor,
+        );
+      } catch (error) {
+        $("#mediaPickerError").textContent = error.message;
+      }
+      return;
+    } else if (picker.homeTarget) {
       const input = picker.homeTarget.querySelector('input[type="hidden"]');
       input.value = picker.selected;
       picker.homeTarget.querySelector(".image-field-preview").innerHTML =

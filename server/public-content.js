@@ -132,14 +132,28 @@ function renderPage(site, origin, page) {
       headline: page.title,
       description: page.description,
       url,
-      author: { "@type": "Organization", name: "北京博士园" },
+      author: {
+        "@type": "Organization",
+        name: page.newsMeta?.author || "北京博士园",
+      },
       datePublished: page.publishedAt || updated,
       dateModified: page.modifiedAt || updated,
       publisher: { "@id": origin + "/#organization" },
       mainEntityOfPage: { "@id": url + "#page" },
     });
+  const newsMeta = page.newsMeta
+    ? `<dl class="news-detail-meta" aria-label="资讯信息"><div><dt>作者：</dt><dd>${esc(page.newsMeta.author)}</dd></div>${[
+        ["发布时间：", page.newsMeta.publishedAt],
+        ["最后更新：", page.newsMeta.updatedAt],
+      ]
+        .map(
+          ([label, value]) =>
+            `<div><dt>${label}</dt><dd>${value ? `<time datetime="${esc(value)}">${esc(value)}</time>` : "—"}</dd></div>`,
+        )
+        .join("")}</dl>`
+    : "";
   return styleHubs(
-    `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(page.title)} · 北京博士园</title><meta name="description" content="${esc(page.description)}"><meta name="theme-color" content="#006f6a"><link rel="icon" href="/assets/bosye-logo.png"><link rel="stylesheet" href="/styles.css?v=20261108-svg-arrows">${metadata(site, origin, page.path, page.title, page.description, schema)}<script src="/assets/site-navigation.js" defer></script></head><body class="content-page${page.news ? " brand-news-page" : ""}"><a class="skip-link" href="#main">跳到主要内容</a>${siteHeader(page.path)}<main id="main" class="content-main"><nav class="content-breadcrumb" aria-label="面包屑"><a href="/">首页</a><span aria-hidden="true"> / </span>${page.path !== "/library" ? (page.news ? '<a href="/news">品牌资讯</a><span aria-hidden="true"> / </span>' : '<a href="/library">资料中心</a><span aria-hidden="true"> / </span>') : ""}<span aria-current="page">${esc(page.title)}</span></nav><article><div class="content-heading"><p class="eyebrow">BOSYE / ${esc(page.label || "KNOWLEDGE & CARE")}</p><h1>${esc(page.title)}</h1>${page.showDescription === false ? "" : `<p class="content-intro">${esc(page.description)}</p>`}</div><div class="content-body">${page.body}</div></article>${related}</main><footer class="content-footer"><p>北京博士园毛发研究中心 · BOSYE</p><nav aria-label="页尾导航"><a href="/privacy">隐私政策</a><a href="/terms">网站服务条款</a><a href="/contact">联系博士园</a><a href="/">返回官网</a></nav></body></html>`,
+    `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(page.title)} · 北京博士园</title><meta name="description" content="${esc(page.description)}"><meta name="theme-color" content="#006f6a"><link rel="icon" href="/assets/bosye-logo.png"><link rel="stylesheet" href="/styles.css?v=20261108-svg-arrows">${metadata(site, origin, page.path, page.title, page.description, schema)}<script src="/assets/site-navigation.js" defer></script></head><body class="content-page${page.news ? " brand-news-page" : ""}"><a class="skip-link" href="#main">跳到主要内容</a>${siteHeader(page.path)}<main id="main" class="content-main"><nav class="content-breadcrumb" aria-label="面包屑"><a href="/">首页</a><span aria-hidden="true"> / </span>${page.path !== "/library" ? (page.news ? '<a href="/news">品牌资讯</a><span aria-hidden="true"> / </span>' : '<a href="/library">资料中心</a><span aria-hidden="true"> / </span>') : ""}<span aria-current="page">${esc(page.title)}</span></nav><article><div class="content-heading"><p class="eyebrow">BOSYE / ${esc(page.label || "KNOWLEDGE & CARE")}</p><h1>${esc(page.title)}</h1>${newsMeta}${page.showDescription === false ? "" : `<p class="content-intro">${esc(page.description)}</p>`}</div><div class="content-body">${page.body}</div></article>${related}</main><footer class="content-footer"><p>北京博士园毛发研究中心 · BOSYE</p><nav aria-label="页尾导航"><a href="/privacy">隐私政策</a><a href="/terms">网站服务条款</a><a href="/contact">联系博士园</a><a href="/">返回官网</a></nav></body></html>`,
     page,
     site,
   );

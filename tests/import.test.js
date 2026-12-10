@@ -110,12 +110,19 @@ test("内容发布 CSV 批量导入会整体校验并写入", async () => {
       ).items.some((item) => item.name === "批量门店"),
       true,
     );
-    const newsTemplate = await fetch(
-      `${base}/api/admin/news/import-template`,
-      { headers: { Origin: base, Cookie: cookie } },
-    );
+    const newsTemplate = await fetch(`${base}/api/admin/news/import-template`, {
+      headers: { Origin: base, Cookie: cookie },
+    });
     assert.equal(newsTemplate.status, 200);
-    assert.match(await newsTemplate.text(), /资讯标题\*/);
+    const newsTemplateText = await newsTemplate.text();
+    assert.equal(
+      newsTemplateText.trim().replace(/^\ufeff/, ""),
+      "作者,发布时间*,最后更新时间,资讯标题*,资讯摘要*,资讯正文*,排序,发布状态",
+    );
+    assert.doesNotMatch(
+      newsTemplateText,
+      /来源账号|原文发布时间|原文图片数|原文链接|展示图片|发布日期/,
+    );
     const newsCsv = [
       "资讯标题*,资讯摘要*,资讯正文*,发布日期*,来源账号,原文发布时间,原文图片数,公众号原文链接,展示图片,排序,发布状态",
       '批量资讯,"摘要内容","正文内容",2026-11-17,博士园会员服务中心,2026-11-17T10:30,3,https://mp.weixin.qq.com/s/test-news,assets/care.jpg,1,已发布',
@@ -137,7 +144,71 @@ test("内容发布 CSV 批量导入会整体校验并写入", async () => {
         headers: { Origin: base, Cookie: cookie },
       })
     ).json();
-    assert.equal(newsRows.items.some((item) => item.title === "批量资讯"), true);
+    assert.equal(
+      newsRows.items.some((item) => item.title === "批量资讯"),
+      true,
+    );
+    const legacyNews = newsRows.items.find((item) => item.title === "批量资讯");
+    assert.equal(legacyNews.author, "博士园会员服务中心");
+    assert.equal(legacyNews.publishedAt, "2026-11-17");
+    const importNewsCsv = async (csv, filename = "new-news.csv") => {
+      const data = new FormData();
+      data.append("file", new Blob([csv], { type: "text/csv" }), filename);
+      return fetch(`${base}/api/admin/news/import`, {
+        method: "POST",
+        headers: { Origin: base, Cookie: cookie, "X-CSRF-Token": csrf },
+        body: data,
+      });
+    };
+    const newNewsCsv = [
+      newsTemplateText.trim(),
+      '品牌编辑,2026-12-01,2026-12-05,新版批量资讯,新版摘要,"第一段正文\n\n![正文图片](assets/care.jpg)\n\n第二段正文",3,已发布',
+      ",2026-12-02,,默认更新时间资讯,默认摘要,默认正文,4,草稿",
+    ].join("\r\n");
+    const newImport = await importNewsCsv(newNewsCsv);
+    const newImportBody = await newImport.text();
+    assert.equal(newImport.status, 201, newImportBody);
+    assert.equal(JSON.parse(newImportBody).imported, 2);
+    const updatedRows = (
+      await (
+        await fetch(`${base}/api/admin/news`, {
+          headers: { Origin: base, Cookie: cookie },
+        })
+      ).json()
+    ).items;
+    const newNews = updatedRows.find((item) => item.title === "新版批量资讯");
+    assert.equal(newNews.author, "品牌编辑");
+    assert.equal(newNews.publishedAt, "2026-12-01");
+    assert.equal(newNews.updatedAt, "2026-12-05");
+    const newDetail = await (await fetch(`${base}/news/${newNews.id}`)).text();
+    assert.match(newDetail, /src="\/assets\/care.jpg"/);
+    assert.match(newDetail, /品牌编辑/);
+    const defaultNews = updatedRows.find(
+      (item) => item.title === "默认更新时间资讯",
+    );
+    assert.equal(defaultNews.updatedAt, "2026-12-02");
+    assert.equal(defaultNews.published, false);
+    const invalidImport = await importNewsCsv(
+      [
+        newsTemplateText.trim(),
+        "编辑,2026-12-01,2026-12-05,应全部回滚资讯,摘要,正文,0,已发布",
+        "编辑,2026-12-01,2026-02-30,错误日期资讯,摘要,正文,0,已发布",
+      ].join("\n"),
+    );
+    assert.equal(invalidImport.status, 400);
+    assert.match(await invalidImport.text(), /3|日期|updatedAt/);
+    const afterInvalid = (
+      await (
+        await fetch(`${base}/api/admin/news`, {
+          headers: { Origin: base, Cookie: cookie },
+        })
+      ).json()
+    ).items;
+    assert.equal(afterInvalid.length, updatedRows.length);
+    assert.equal(
+      afterInvalid.some((item) => item.title === "应全部回滚资讯"),
+      false,
+    );
   } finally {
     await new Promise((resolve) => server.close(resolve));
     db.close();

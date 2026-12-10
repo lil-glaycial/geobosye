@@ -4505,6 +4505,32 @@ h2 {
     linear-gradient(150deg, #fff, #f5fbf6);
   box-shadow: 0 18px 60px #244d3910;
 }
+.news-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.news-detail-meta > div {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+.news-detail-meta dt,
+.news-detail-meta dd {
+  margin: 0;
+}
+.news-detail-meta dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.news-detail-meta time {
+  white-space: nowrap;
+}
 
 /* Fixed SVG geometry and size keep arrows independent of system fonts. */
 svg.icon-arrow-up-right {
@@ -4525,6 +4551,10 @@ svg.icon-arrow-up-right {
   object-fit: cover;
 }
 @media (max-width: 600px) {
+  .news-detail-meta {
+    flex-direction: column;
+    gap: 8px;
+  }
   .brand-news-heading {
     padding: 26px 0 32px;
   }

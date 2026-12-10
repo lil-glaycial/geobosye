@@ -11,6 +11,7 @@ const { renderProducts } = require("./render-products");
 const { homeFields, renderHome } = require("./home-content");
 const { htmlToText } = require("./content-text");
 const { parseDelimited, toCsv } = require("./csv-import");
+const { isNewsDate, normalizeNewsData } = require("./news-data");
 const {
   registerPublicContent,
   homepageContent,
@@ -59,24 +60,42 @@ const leadInput = z
     message: str(0, 2000).default(""),
   })
   .strict();
+const newsDateSchema = z
+  .string()
+  .trim()
+  .refine(isNewsDate, "请输入有效日期（YYYY-MM-DD）");
+const legacyNewsDateTimeSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/)
+  .refine((value) => isNewsDate(value.slice(0, 10)), "请输入有效发布日期");
 const schemas = {
   news: z
     .object({
       title: str(2, 150),
       summary: str(1, 240),
       body: str(1, 30000),
-      publishedDate: z.string().date(),
-      image: imagePath,
+      author: str(0, 80).optional(),
+      publishedAt: newsDateSchema.or(legacyNewsDateTimeSchema).optional(),
+      updatedAt: newsDateSchema.optional(),
       sort: z.number().int().min(0).max(9999),
-      account: str(1, 80).optional(),
-      publishedAt: z
-        .string()
-        .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/)
-        .optional(),
+      // Older clients and import files may still submit the original fields.
+      publishedDate: newsDateSchema.optional(),
+      image: imagePath.optional(),
+      account: str(0, 80).optional(),
       imageCount: z.number().int().min(0).max(999).optional(),
       sourceUrl: wechatSourceUrl.optional(),
     })
-    .strict(),
+    .strict()
+    .superRefine((data, ctx) => {
+      if (!data.publishedAt && !data.publishedDate)
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["publishedAt"],
+          message: "请填写发布时间（YYYY-MM-DD）",
+        });
+    })
+    .transform((data) => normalizeNewsData(data)),
   stores: z
     .object({
       name: str(2, 100),
@@ -260,10 +279,14 @@ const pageContentSchema = z
   .strict();
 const publicItem = (r) => ({
   id: r.id,
-  ...JSON.parse(r.data),
+  ...(r.type === "news"
+    ? normalizeNewsData(JSON.parse(r.data), r)
+    : JSON.parse(r.data)),
   published: !!r.published,
   createdAt: r.created_at,
-  updatedAt: r.updated_at,
+  ...(r.type === "news"
+    ? { recordUpdatedAt: r.updated_at }
+    : { updatedAt: r.updated_at }),
 });
 const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -958,22 +981,35 @@ function createApp(options = {}) {
                   ],
                 },
               }
-                : {
+            : {
                 label: "品牌资讯",
                 headers: [
+                  "作者",
+                  "发布时间*",
+                  "最后更新时间",
                   "资讯标题*",
                   "资讯摘要*",
                   "资讯正文*",
-                  "发布日期*",
-                  "展示图片",
                   "排序",
-                  "来源账号",
-                  "原文发布时间",
-                  "原文图片数",
-                  "微信公众号原文链接",
                   "发布状态",
                 ],
                 aliases: {
+                  author: ["author", "作者", "account", "来源账号", "发布账号"],
+                  publishedAt: [
+                    "publishedAt",
+                    "发布时间",
+                    "原文发布时间",
+                    "publishedDate",
+                    "发布日期",
+                    "发布日",
+                    "资讯发布日期",
+                  ],
+                  updatedAt: [
+                    "updatedAt",
+                    "最后更新时间",
+                    "更新时间",
+                    "更新日期",
+                  ],
                   title: ["title", "标题", "资讯标题"],
                   summary: ["summary", "摘要", "资讯摘要"],
                   body: ["body", "正文", "资讯正文", "内容"],
@@ -984,7 +1020,6 @@ function createApp(options = {}) {
                     "资讯发布日期",
                   ],
                   account: ["account", "来源账号", "发布账号"],
-                  publishedAt: ["publishedAt", "原文发布时间"],
                   imageCount: [
                     "imageCount",
                     "原文图片数",
@@ -1055,17 +1090,20 @@ function createApp(options = {}) {
               ]),
             );
             const sourceValue = (row, names) => {
-              const key = Object.keys(row).find((candidate) =>
-                names.has(normalizeHeader(candidate)),
-              );
-              return key ? row[key] : "";
+              for (const name of names) {
+                const key = Object.keys(row).find(
+                  (candidate) => normalizeHeader(candidate) === name,
+                );
+                if (key && row[key] !== "") return row[key];
+              }
+              return "";
             };
             const required =
               type === "articles"
                 ? ["title", "category", "summary", "body"]
                 : type === "stores"
                   ? ["name", "city", "address"]
-                  : ["title", "summary", "body", "publishedDate"];
+                  : ["title", "summary", "body", "publishedAt"];
             const headerKeys = new Set(
               Object.keys(sourceRows[0]).map(normalizeHeader),
             );
@@ -1079,7 +1117,7 @@ function createApp(options = {}) {
                 category: "栏目",
                 summary: type === "news" ? "资讯摘要" : "文章摘要",
                 body: type === "news" ? "资讯正文" : "文章正文",
-                publishedDate: "发布日期",
+                publishedAt: "发布时间",
                 name: "门店名称",
                 city: "城市",
                 address: "详细地址",
@@ -1142,21 +1180,26 @@ function createApp(options = {}) {
                       }
                     : type === "stores"
                       ? {
-                        name: sourceValue(row, aliases.name),
-                        city: sourceValue(row, aliases.city),
-                        address: sourceValue(row, aliases.address),
-                        phone: sourceValue(row, aliases.phone),
-                        hours: sourceValue(row, aliases.hours),
-                        image: sourceValue(row, aliases.image),
-                        sort: sortText === "" ? 0 : Number(sortText),
+                          name: sourceValue(row, aliases.name),
+                          city: sourceValue(row, aliases.city),
+                          address: sourceValue(row, aliases.address),
+                          phone: sourceValue(row, aliases.phone),
+                          hours: sourceValue(row, aliases.hours),
+                          image: sourceValue(row, aliases.image),
+                          sort: sortText === "" ? 0 : Number(sortText),
                         }
                       : {
                           title: sourceValue(row, aliases.title),
                           summary: sourceValue(row, aliases.summary),
                           body: sourceValue(row, aliases.body),
-                          publishedDate: sourceValue(row, aliases.publishedDate),
-                          account: sourceValue(row, aliases.account),
+                          author: sourceValue(row, aliases.author),
                           publishedAt: sourceValue(row, aliases.publishedAt),
+                          updatedAt: sourceValue(row, aliases.updatedAt),
+                          publishedDate: sourceValue(
+                            row,
+                            aliases.publishedDate,
+                          ),
+                          account: sourceValue(row, aliases.account),
                           imageCount: sourceValue(row, aliases.imageCount),
                           sourceUrl: sourceValue(row, aliases.sourceUrl),
                           image: sourceValue(row, aliases.image),
@@ -1164,8 +1207,11 @@ function createApp(options = {}) {
                         };
                 if (type === "news") {
                   if (sourceData.account === "") delete sourceData.account;
-                  if (sourceData.publishedAt === "") delete sourceData.publishedAt;
-                  if (sourceData.imageCount === "") delete sourceData.imageCount;
+                  if (sourceData.updatedAt === "") delete sourceData.updatedAt;
+                  if (sourceData.publishedDate === "")
+                    delete sourceData.publishedDate;
+                  if (sourceData.imageCount === "")
+                    delete sourceData.imageCount;
                   else sourceData.imageCount = Number(sourceData.imageCount);
                   if (sourceData.sourceUrl === "") delete sourceData.sourceUrl;
                 }
@@ -1245,12 +1291,26 @@ function createApp(options = {}) {
         const id = req.params.id || randomUUID(),
           time = now();
         if (req.params.id) {
-          if (
-            !db
-              .prepare("SELECT id FROM items WHERE id=? AND type=?")
-              .get(id, type)
-          )
-            throw fail(404, "记录不存在");
+          const existing = db
+            .prepare("SELECT * FROM items WHERE id=? AND type=?")
+            .get(id, type);
+          if (!existing) throw fail(404, "记录不存在");
+          if (type === "news") {
+            const previous = JSON.parse(existing.data);
+            for (const field of [
+              "image",
+              "account",
+              "publishedDate",
+              "imageCount",
+              "sourceUrl",
+            ]) {
+              if (
+                input.data[field] === undefined &&
+                previous[field] !== undefined
+              )
+                input.data[field] = previous[field];
+            }
+          }
           db.prepare(
             "UPDATE items SET data=?,published=?,updated_at=? WHERE id=?",
           ).run(JSON.stringify(input.data), input.published ? 1 : 0, time, id);
@@ -1671,13 +1731,12 @@ function createApp(options = {}) {
     if (error.code === "SQLITE_CONSTRAINT_UNIQUE")
       return res.status(409).json({ error: "账号或名称已存在" });
     if (error instanceof multer.MulterError)
-      return res
-        .status(400)
-        .json({
-          error: error.field === "file" && /\/import$/.test(_req.path)
+      return res.status(400).json({
+        error:
+          error.field === "file" && /\/import$/.test(_req.path)
             ? "导入文件上传失败，请使用不超过 5 MB 的 CSV 或 TSV 文件"
             : "图片上传失败，请使用不超过 5 MB 的图片",
-        });
+      });
     if (error.status)
       return res.status(error.status).json({ error: error.message });
     console.error(error);
