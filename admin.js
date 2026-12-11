@@ -869,7 +869,7 @@
     required = false,
     max = 200,
   ) {
-    return `<label class="edit-field">${label}${required ? ' <span class="required">*</span>' : ""}${type === "textarea" ? `<textarea name="${name}" rows="4" maxlength="${max}" ${required ? "required" : ""}>${esc(value)}</textarea>` : `<input name="${name}" type="${type}" value="${esc(value)}" maxlength="${max}" ${type === "number" ? 'min="0" max="9999"' : ""} ${type === "password" ? 'minlength="12" autocomplete="new-password"' : ""} ${required ? "required" : ""}>`}</label>`;
+    return `<label class="edit-field"><span class="field-label">${label}${required ? '<span class="required" aria-hidden="true">*</span>' : ""}</span>${type === "textarea" ? `<textarea name="${name}" rows="4" maxlength="${max}" ${required ? "required" : ""}>${esc(value)}</textarea>` : `<input name="${name}" type="${type}" value="${esc(value)}" maxlength="${max}" ${type === "number" ? 'min="0" max="9999"' : ""} ${type === "password" ? 'minlength="12" autocomplete="new-password"' : ""} ${required ? "required" : ""}>`}</label>`;
   }
   function select(name, label, options, current) {
     return `<label class="edit-field">${label}<select name="${name}">${options
@@ -1055,39 +1055,13 @@
   const localNewsImage = (url) =>
     /^\/?(?:assets|uploads)\/[a-zA-Z0-9_.-]+$/.test(url || "");
   function newsBodyField(value, editable) {
-    return `<section class="news-body-editor" data-news-body-editor>${field("body", "资讯正文", value, "textarea", true, newsBodyLimit).replace("<textarea ", '<textarea id="newsBody" aria-describedby="newsBodyHelp newsImageStatus" ')}<div class="news-body-toolbar">${editable && can("media.write") ? '<button type="button" class="outline-btn" data-action="news-upload-image">↑ 上传正文图片</button><input id="newsBodyUpload" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>' : ""}${editable && can("media.read") ? '<button type="button" class="outline-btn" data-action="news-choose-image">从图库插入图片</button>' : ""}<span class="news-body-count" id="newsBodyCount"></span></div><p class="modal-note" id="newsBodyHelp">正文支持 Markdown 标题、列表和图片。${editable && can("media.write") ? "可直接 Ctrl / Cmd + V 粘贴图片，也可一次上传多张；每张限 5 MB，支持 JPG、PNG、WEBP。" : editable ? "当前账号没有上传图片权限，可使用已有本站图片路径。" : ""}图片会插入光标位置；图片格式为 ![图片说明](/uploads/文件名.png)，请单独占一行。</p><p class="news-image-status" id="newsImageStatus" role="status" aria-live="polite"></p><div class="news-body-images"><h3>正文图片预览</h3><div class="news-body-image-grid" id="newsBodyImages"></div></div></section>`;
+    return `<section class="news-body-editor" data-news-body-editor><div class="field-label" id="newsBodyLabel">资讯正文 <span class="required" aria-hidden="true">*</span></div><input id="newsBody" name="body" type="hidden" value="${esc(value || "")}">${window.BosyeNewsEditor.toolbarHtml()}<div id="newsRichEditor" aria-labelledby="newsBodyLabel"></div><div class="news-body-toolbar">${editable && can("media.write") ? '<button type="button" class="outline-btn" data-action="news-upload-image">↑ 上传正文图片</button><input id="newsBodyUpload" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>' : ""}${editable && can("media.read") ? '<button type="button" class="outline-btn" data-action="news-choose-image">从图库插入图片</button>' : ""}<span class="news-body-count" id="newsBodyCount"></span></div><p class="modal-note" id="newsBodyHelp">直接编辑文字、设置标题和列表，图片会显示在正文中的光标位置。${editable && can("media.write") ? "可直接 Ctrl / Cmd + V 粘贴图片，也可一次上传多张；每张限 5 MB，支持 JPG、PNG、WEBP。" : editable ? "可从图库选择已有图片，上传权限请联系管理员开通。" : ""}</p><p class="news-image-status" id="newsImageStatus" role="status" aria-live="polite"></p></section>`;
   }
   function updateNewsBodyPreview(editor = newsEditor) {
-    if (!editor || !editor.textarea.isConnected) return;
-    const body = editor.textarea.value;
+    if (!editor?.input.isConnected) return;
+    const body = editor.rich?.getHtml() ?? editor.input.value;
     editor.form.querySelector("#newsBodyCount").textContent =
-      `${body.length.toLocaleString()} / ${newsBodyLimit.toLocaleString()} 字`;
-    const images = [];
-    let unsupported = 0;
-    for (const line of body.split(/\r?\n/)) {
-      const match = line.trim().match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
-      if (!match) continue;
-      if (!localNewsImage(match[2])) {
-        unsupported++;
-        continue;
-      }
-      images.push({ label: match[1], url: "/" + match[2].replace(/^\//, "") });
-    }
-    editor.form.querySelector("#newsBodyImages").innerHTML = images.length
-      ? images
-          .map(
-            (image, index) =>
-              `<figure><img src="${esc(image.url)}" alt="${esc(image.label || `正文图片 ${index + 1}`)}" loading="lazy"><figcaption>${index + 1}. ${esc(image.label || "正文图片")}</figcaption></figure>`,
-          )
-          .join("")
-      : '<p class="modal-note">正文中的本站图片将在这里按顺序显示。</p>';
-    if (unsupported)
-      editor.form
-        .querySelector("#newsBodyImages")
-        .insertAdjacentHTML(
-          "beforeend",
-          `<p class="news-image-warning">有 ${unsupported} 张图片使用了非本站路径，官网不会显示。请上传图片或从图库插入。</p>`,
-        );
+      `${body.length.toLocaleString()} / ${newsBodyLimit.toLocaleString()} 字符（含排版）`;
   }
   function newsImageMessage(message, failed = false, editor = newsEditor) {
     if (!editor?.form.isConnected) return;
@@ -1095,50 +1069,21 @@
     status.textContent = message;
     status.classList.toggle("is-error", failed);
   }
-  const newsSelection = (editor) => ({
-    start: editor.textarea.selectionStart,
-    end: editor.textarea.selectionEnd,
-  });
-  function newsImageSnippet(text, selection, images) {
-    const before = text.slice(0, selection.start);
-    const after = text.slice(selection.end);
-    const markdown = images
-      .map((image) => {
-        if (!localNewsImage(image.url))
-          throw new Error("图片地址无效，请重新选择本站图片。");
-        const label = String(image.name || "正文图片")
-          .replace(/[\[\]()\r\n]/g, " ")
-          .trim()
-          .slice(0, 80);
-        return `![${label || "正文图片"}](/${image.url.replace(/^\//, "")})`;
-      })
-      .join("\n\n");
-    return `${before && !before.endsWith("\n\n") ? (before.endsWith("\n") ? "\n" : "\n\n") : ""}${markdown}${after.startsWith("\n\n") ? "" : after.startsWith("\n") ? "\n" : "\n\n"}`;
-  }
+  const newsSelection = (editor) => editor.rich.selection();
   function insertNewsImages(editor, selection, images) {
-    if (newsEditor !== editor || !editor.textarea.isConnected || !images.length)
+    if (newsEditor !== editor || !editor.input.isConnected || !images.length)
       return;
-    const textarea = editor.textarea;
-    const snippet = newsImageSnippet(textarea.value, selection, images);
-    if (
-      textarea.value.length -
-        (selection.end - selection.start) +
-        snippet.length >
-      newsBodyLimit
-    )
-      throw new Error(
-        "插入图片后正文将超过 30,000 字，请先精简正文；已上传图片仍可在图库中选择。",
-      );
-    textarea.setRangeText(snippet, selection.start, selection.end, "end");
-    textarea.dispatchEvent(new Event("input", { bubbles: true }));
-    textarea.focus();
+    editor.rich.insertImages(images, selection);
   }
   function setNewsImageBusy(editor, busy) {
     editor.busy = busy;
     if (newsEditor !== editor || !editor.form.isConnected) return;
-    editor.textarea.readOnly = busy || editor.saving || !editor.editable;
     editor.form.querySelectorAll("input,select,textarea").forEach((control) => {
-      if (control !== editor.textarea && control.id !== "newsBodyUpload")
+      if (
+        control !== editor.input &&
+        control.id !== "newsBodyUpload" &&
+        !control.closest("#newsRichToolbar")
+      )
         control.disabled = editor.saving || !editor.editable;
     });
     editor.form
@@ -1146,6 +1091,7 @@
         '[type="submit"], [data-action="news-upload-image"], [data-action="news-choose-image"], #newsBodyUpload',
       )
       .forEach((control) => (control.disabled = busy || editor.saving));
+    editor.rich.enable(!busy && !editor.saving && editor.editable);
     $("#modalClose").disabled = busy || editor.saving;
   }
   async function uploadNewsImages(files, selection, clipboard = false) {
@@ -1160,18 +1106,9 @@
       return newsImageMessage("图片正在上传或资讯正在保存，请稍候。", true);
     const images = Array.from(files);
     if (!images.length) return;
-    const predicted = images.map((file) => ({
-      name: file.name,
-      url: "uploads/00000000-0000-0000-0000-000000000000.webp",
-    }));
-    if (
-      editor.textarea.value.length -
-        (selection.end - selection.start) +
-        newsImageSnippet(editor.textarea.value, selection, predicted).length >
-      newsBodyLimit
-    )
+    if (!editor.rich.canInsertImages(images))
       return newsImageMessage(
-        "正文接近 30,000 字上限，插入这些图片将超出限制，请先精简正文。",
+        "正文接近 30,000 字符上限，插入这些图片将超出限制，请先精简正文。",
         true,
       );
     const uploaded = [],
@@ -1216,22 +1153,41 @@
       newsImageMessage(error.message, true, editor);
     } finally {
       setNewsImageBusy(editor, false);
-      if (newsEditor === editor) editor.textarea.focus();
+      if (newsEditor === editor) editor.rich.focus();
     }
   }
-  function setupNewsEditor(editable) {
-    const textarea = $("#newsBody");
-    newsEditor = {
-      textarea,
-      form: textarea.closest("form") || $("#modalBody"),
+  function setupNewsEditor(editable, html) {
+    const input = $("#newsBody");
+    const editor = (newsEditor = {
+      input,
+      form: input.closest("form") || $("#modalBody"),
       editable,
       busy: false,
       saving: false,
       dirty: false,
       publishedDate: $("#modalBody [name=publishedAt]").value,
       updatedDateTouched: false,
-    };
-    updateNewsBodyPreview();
+    });
+    editor.rich = window.BosyeNewsEditor.create({
+      container: $("#newsRichEditor"),
+      toolbar: $("#newsRichToolbar"),
+      input,
+      html,
+      readOnly: !editable,
+      limit: newsBodyLimit,
+      onChange() {
+        if (newsEditor !== editor) return;
+        editor.dirty = true;
+        updateNewsBodyPreview(editor);
+      },
+      onMessage(message, failed) {
+        newsImageMessage(message, failed, editor);
+      },
+      onUpload(files, selection, clipboard) {
+        uploadNewsImages(files, selection, clipboard);
+      },
+    });
+    updateNewsBodyPreview(editor);
   }
   const imageInfo = (image) =>
     `${image?.url.startsWith("uploads/") ? "本地上传" : "品牌素材"}${image?.size ? ` · ${(image.size / 1024).toFixed(0)} KB` : ""}`;
@@ -1556,7 +1512,7 @@
     showModal(
       config.title,
       form(
-        `<p class="modal-note">${config.description}</p><div class="bulk-import-actions"><button class="outline-btn" type="button" data-action="download-import-template" data-import-view="${view}">↓ 下载 CSV 模板</button><span>模板首行是字段名，带红色 <b class="bulk-import-required">*</b> 的字段必填，请保留表头并从第二行开始填写。</span></div><div class="bulk-import-fields"><b>字段说明：</b><div class="bulk-import-field-list">${config.columns.map(([, label, required]) => `<span class="bulk-import-field"><span>${required ? '<b class="bulk-import-required" aria-hidden="true">*</b>' : ""}${esc(label)}</span><small>${required ? "必填" : "非必填"}</small></span>`).join("")}</div></div><label class="edit-field bulk-import-file">选择 CSV / TSV 文件 <span class="required">*</span><input id="bulkImportFile" name="bulkImportFile" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" required></label><div id="bulkImportPreview" class="bulk-import-preview"><p class="modal-note">选择文件后，这里会显示前几行预览。</p></div><div id="bulkImportResult" class="bulk-import-result" aria-live="polite"></div>`,
+        `<p class="modal-note">${config.description}</p><div class="bulk-import-actions"><button class="outline-btn" type="button" data-action="download-import-template" data-import-view="${view}">↓ 下载 CSV 模板</button><span>模板首行是字段名，带红色 <b class="bulk-import-required">*</b> 的字段必填，请保留表头并从第二行开始填写。</span></div><div class="bulk-import-fields"><b>字段说明：</b><div class="bulk-import-field-list">${config.columns.map(([, label, required]) => `<span class="bulk-import-field"><span>${required ? '<b class="bulk-import-required" aria-hidden="true">*</b>' : ""}${esc(label)}</span><small>${required ? "必填" : "非必填"}</small></span>`).join("")}</div></div><label class="edit-field bulk-import-file"><span class="field-label">选择 CSV / TSV 文件 <span class="required">*</span></span><input id="bulkImportFile" name="bulkImportFile" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" required></label><div id="bulkImportPreview" class="bulk-import-preview"><p class="modal-note">选择文件后，这里会显示前几行预览。</p></div><div id="bulkImportResult" class="bulk-import-result" aria-live="polite"></div>`,
         "开始导入",
       ),
       async (_data, el) => {
@@ -1757,7 +1713,7 @@
           ) +
           field("title", "资讯标题", i.title, "text", true, 150) +
           field("summary", "资讯摘要", i.summary, "textarea", true, 240) +
-          newsBodyField(i.body, write);
+          newsBodyField(i.bodyHtml || "", write);
       fields +=
         (view === "news" ? "" : imageField(i.image, write)) +
         field("sort", "排序（数值越小越靠前）", i.sort, "number", true) +
@@ -1772,8 +1728,12 @@
           if (view === "news") {
             if (newsEditor?.busy)
               throw new Error("图片仍在上传，请等待全部上传完成后再保存。");
+            data.body = newsEditor.rich.getHtml();
+            if (!data.body) throw new Error("请填写资讯正文。");
             if (data.body.length > newsBodyLimit)
-              throw new Error("资讯正文不能超过 30,000 字，请精简后保存。");
+              throw new Error(
+                "资讯正文不能超过 30,000 字符（含排版），请精简后保存。",
+              );
             data = {
               author: data.author || "",
               publishedAt: data.publishedAt,
@@ -1781,6 +1741,7 @@
               title: data.title,
               summary: data.summary,
               body: data.body,
+              bodyFormat: "html",
               sort: data.sort,
             };
           }
@@ -1809,7 +1770,7 @@
           }
         },
       );
-      if (view === "news") setupNewsEditor(write);
+      if (view === "news") setupNewsEditor(write, i.bodyHtml || "");
       if (!write)
         $("#modalBody")
           .querySelectorAll("input,select,textarea")
@@ -2241,22 +2202,10 @@
   document.addEventListener("input", (e) => {
     if (newsEditor?.editable && newsEditor.form.contains(e.target)) {
       newsEditor.dirty = true;
-      if (e.target === newsEditor.textarea) updateNewsBodyPreview();
     }
     const editor = e.target.closest("[data-page-editor]");
     if (editor && e.target.type !== "checkbox")
       editor.querySelector('input[type="checkbox"]').checked = true;
-  });
-  document.addEventListener("paste", (e) => {
-    if (!newsEditor || e.target !== newsEditor.textarea) return;
-    const files = [...(e.clipboardData?.items || [])]
-      .filter((item) => item.kind === "file")
-      .map((item) => item.getAsFile())
-      .filter(Boolean);
-    if (!files.length) return;
-    e.preventDefault();
-    if (!newsEditor.editable || !can("articles.write")) return;
-    uploadNewsImages(files, newsSelection(newsEditor), true);
   });
   window.addEventListener("beforeunload", (e) => {
     if (!newsEditor?.dirty && !newsEditor?.busy) return;
@@ -2413,7 +2362,7 @@
       try {
         insertNewsImages(editor, selection, [image]);
         closeMediaPicker();
-        editor.textarea.focus();
+        editor.rich.focus();
         newsImageMessage(
           "图片已插入正文，保存资讯后应用到官网。",
           false,
@@ -2460,7 +2409,9 @@
     if (e.key === "Escape") closeModal();
     if (e.key === "Tab") {
       const focusables = [
-        ...$("#editorModal").querySelectorAll("input,select,textarea,button,a"),
+        ...$("#editorModal").querySelectorAll(
+          'input,select,textarea,button,a,[contenteditable="true"]',
+        ),
       ].filter((el) => !el.disabled && el.getClientRects().length);
       const first = focusables[0],
         last = focusables.at(-1);

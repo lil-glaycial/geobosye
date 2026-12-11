@@ -40,6 +40,7 @@ function normalizeNewsData(data, row = {}) {
     newsDate(data.publishedAt) || newsDate(data.publishedDate);
   return {
     ...data,
+    bodyFormat: data.bodyFormat === "html" ? "html" : "markdown",
     author: data.author ?? data.account ?? "",
     publishedAt,
     updatedAt:

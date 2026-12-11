@@ -13,6 +13,11 @@ const { htmlToText } = require("./content-text");
 const { parseDelimited, toCsv } = require("./csv-import");
 const { isNewsDate, normalizeNewsData } = require("./news-data");
 const {
+  hasNewsHtmlContent,
+  newsBodyHtml,
+  sanitizeNewsHtml,
+} = require("./news-html");
+const {
   registerPublicContent,
   homepageContent,
   originFor,
@@ -75,6 +80,7 @@ const schemas = {
       title: str(2, 150),
       summary: str(1, 240),
       body: str(1, 30000),
+      bodyFormat: z.enum(["html", "markdown"]).optional(),
       author: str(0, 80).optional(),
       publishedAt: newsDateSchema.or(legacyNewsDateTimeSchema).optional(),
       updatedAt: newsDateSchema.optional(),
@@ -95,7 +101,27 @@ const schemas = {
           message: "请填写发布时间（YYYY-MM-DD）",
         });
     })
-    .transform((data) => normalizeNewsData(data)),
+    .transform((data, ctx) => {
+      const normalized = normalizeNewsData(data);
+      if (normalized.bodyFormat === "html") {
+        normalized.body = sanitizeNewsHtml(normalized.body);
+        if (
+          !hasNewsHtmlContent(normalized.body) ||
+          normalized.body.length > 30000
+        ) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["body"],
+            message:
+              normalized.body.length > 30000
+                ? "正文 HTML 不能超过 30000 个字符"
+                : "请填写正文内容",
+          });
+          return z.NEVER;
+        }
+      }
+      return normalized;
+    }),
   stores: z
     .object({
       name: str(2, 100),
@@ -285,7 +311,10 @@ const publicItem = (r) => ({
   published: !!r.published,
   createdAt: r.created_at,
   ...(r.type === "news"
-    ? { recordUpdatedAt: r.updated_at }
+    ? {
+        bodyHtml: newsBodyHtml(normalizeNewsData(JSON.parse(r.data), r)),
+        recordUpdatedAt: r.updated_at,
+      }
     : { updatedAt: r.updated_at }),
 });
 const hashToken = (token) => createHash("sha256").update(token).digest("hex");
@@ -1013,6 +1042,7 @@ function createApp(options = {}) {
                   title: ["title", "标题", "资讯标题"],
                   summary: ["summary", "摘要", "资讯摘要"],
                   body: ["body", "正文", "资讯正文", "内容"],
+                  bodyFormat: ["bodyFormat", "正文格式", "内容格式"],
                   publishedDate: [
                     "publishedDate",
                     "发布日期",
@@ -1192,6 +1222,7 @@ function createApp(options = {}) {
                           title: sourceValue(row, aliases.title),
                           summary: sourceValue(row, aliases.summary),
                           body: sourceValue(row, aliases.body),
+                          bodyFormat: sourceValue(row, aliases.bodyFormat),
                           author: sourceValue(row, aliases.author),
                           publishedAt: sourceValue(row, aliases.publishedAt),
                           updatedAt: sourceValue(row, aliases.updatedAt),
@@ -1206,6 +1237,14 @@ function createApp(options = {}) {
                           sort: sortText === "" ? 0 : Number(sortText),
                         };
                 if (type === "news") {
+                  if (sourceData.bodyFormat === "") {
+                    sourceData.bodyFormat =
+                      /^\s*<(?:p|h[1-6]|blockquote|ol|ul|div|img)\b/i.test(
+                        sourceData.body,
+                      )
+                        ? "html"
+                        : "markdown";
+                  }
                   if (sourceData.account === "") delete sourceData.account;
                   if (sourceData.updatedAt === "") delete sourceData.updatedAt;
                   if (sourceData.publishedDate === "")

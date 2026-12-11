@@ -6,6 +6,63 @@ const path = require("node:path");
 const { createApp } = require("../server/app");
 const { setupAdmin } = require("../server/db");
 const { parseHTML } = require("linkedom");
+const { sanitizeNewsHtml } = require("../server/news-html");
+
+test("资讯富 HTML 只保留编辑格式，删除危险节点、属性和外部图片", () => {
+  const unsafe = `<h2 id="location" onclick="alert(1)" class="ql-align-center invented">标题</h2>
+    <p style="text-align: right;"><strong>粗体</strong><em>斜体</em><u>下划线</u><s>删除线</s><br>第二行</p>
+    <blockquote>引用</blockquote><ol><li data-list="bullet">无序</li></ol>
+    <ol><li class="ql-indent-1" data-list="ordered">有序</li></ol>
+    <p style="text-align:center;background:url(javascript:alert(1))">非法样式</p>
+    <a href="https://example.com/read" target="evil" ping="https://evil.invalid">安全链接</a>
+    <a href="/contact">本站链接</a><a href="mailto:info@example.com">邮件</a><a href="tel:4000000000">电话</a>
+    <a href="javascript:alert(1)">危险链接</a><a href="&#x6a;avascript:alert(2)">编码链接</a>
+    <a href="//evil.invalid">协议相对链接</a><a href="/\\evil.invalid">反斜杠链接</a>
+    <img src="assets/care.jpg" alt="正文图片" onerror="alert(1)" style="width:expression(alert(1))">
+    <img src="/uploads/photo.webp" alt="上传图片"><img src="//uploads/evil.jpg">
+    <img src="https://evil.invalid/a.jpg"><img src="data:image/svg+xml,test"><img src="assets/../secret.jpg">
+    <script>alert('SCRIPT')</script><style>.evil{display:none}</style><iframe srcdoc="<script>alert(1)</script>"></iframe>
+    <svg><a href="javascript:alert(1)">SVG隐藏内容</a></svg><math><mtext>数学隐藏内容</mtext></math>
+    <template><img src="assets/template.jpg"></template><object data="javascript:alert(1)"></object>`;
+  const html = sanitizeNewsHtml(unsafe);
+  const { document } = parseHTML(`<html><body>${html}</body></html>`);
+  assert.equal(
+    document.querySelector(
+      "script,style,iframe,svg,math,template,object,embed",
+    ),
+    null,
+  );
+  assert.doesNotMatch(
+    html,
+    /onclick|onerror|srcdoc|expression|background|invented|SCRIPT|SVG隐藏内容|数学隐藏内容/,
+  );
+  assert.equal(
+    document.querySelector("h2").getAttribute("class"),
+    "ql-align-center",
+  );
+  assert.equal(document.querySelector("h2").getAttribute("id"), null);
+  assert.equal(
+    document.querySelector("p[style]").getAttribute("style"),
+    "text-align:right",
+  );
+  for (const tag of ["strong", "em", "u", "s", "br", "blockquote", "ul", "ol"])
+    assert.ok(document.querySelector(tag), tag);
+  assert.equal(document.querySelectorAll("img").length, 2);
+  assert.deepEqual(
+    [...document.querySelectorAll("img")].map((img) => img.getAttribute("src")),
+    ["/assets/care.jpg", "/uploads/photo.webp"],
+  );
+  assert.equal(document.querySelectorAll("a[href]").length, 4);
+  assert.equal(
+    document.querySelector('a[href^="https:"]').getAttribute("rel"),
+    "noopener noreferrer",
+  );
+  assert.equal(
+    document.querySelector('a[href^="https:"]').getAttribute("target"),
+    "_blank",
+  );
+  assert.equal(sanitizeNewsHtml(html), html);
+});
 test("品牌资讯：后台发布、草稿隔离、分页、转义与删除", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bosye-news-"));
   const { app, db } = createApp({ dataDir: dir });
@@ -98,6 +155,10 @@ test("品牌资讯：后台发布、草稿隔离、分页、转义与删除", as
       (item) => item.id === id,
     );
     assert.equal(saved.author, data.author);
+    assert.equal(saved.body, data.body);
+    assert.equal(saved.bodyFormat, "markdown");
+    assert.match(saved.bodyHtml, /<h2>品牌新闻<\/h2>/);
+    assert.match(saved.bodyHtml, /&lt;script&gt;alert/);
     assert.equal(saved.publishedAt, data.publishedAt);
     assert.equal(saved.updatedAt, data.updatedAt);
     assert.match(saved.recordUpdatedAt, /^\d{4}-\d{2}-\d{2}T/);
@@ -196,6 +257,109 @@ test("品牌资讯：后台发布、草稿隔离、分页、转义与删除", as
       ).image,
       "assets/care.jpg",
     );
+    const richData = {
+      title: "真正的富文本资讯",
+      summary: "富文本摘要",
+      bodyFormat: "html",
+      body: `<h2 class="ql-align-center">富文本标题</h2><p>段落<strong>粗体</strong>、<em>斜体</em>与<u>下划线</u>。</p><blockquote>引用内容</blockquote><ul><li>列表一</li><li>列表二</li></ul><p><a href="https://example.com/news" onclick="alert(1)">链接文字</a></p><p><img src="assets/care.jpg" alt="正文配图" onerror="alert(1)"></p><script>alert("恶意脚本")</script><iframe src="https://evil.invalid"></iframe>`,
+      author: "富文本编辑",
+      publishedAt: "2026-12-09",
+      updatedAt: "2026-12-10",
+      sort: 0,
+    };
+    const richResponse = await request("/api/admin/news", "POST", {
+      data: richData,
+      published: true,
+    });
+    assert.equal(richResponse.status, 201, await richResponse.clone().text());
+    const richId = (await richResponse.json()).id;
+    const storedRich = JSON.parse(
+      db.prepare("SELECT data FROM items WHERE id=?").get(richId).data,
+    );
+    assert.equal(storedRich.bodyFormat, "html");
+    assert.match(storedRich.body, /<strong>粗体<\/strong>/);
+    assert.doesNotMatch(
+      storedRich.body,
+      /script|iframe|onclick|onerror|恶意脚本/,
+    );
+    const apiRich = (
+      await (await request("/api/admin/news")).json()
+    ).items.find((item) => item.id === richId);
+    assert.equal(apiRich.body, storedRich.body);
+    assert.equal(apiRich.bodyHtml, storedRich.body);
+    const richDetail = await (await request("/news/" + richId)).text();
+    const richArticle =
+      parseHTML(richDetail).document.querySelector(".news-rich-body");
+    for (const tag of [
+      "h2",
+      "strong",
+      "em",
+      "u",
+      "blockquote",
+      "ul li",
+      "a[href]",
+      "img",
+    ])
+      assert.ok(richArticle.querySelector(tag), tag);
+    assert.equal(
+      richArticle.querySelector("script,iframe,img[onerror],a[onclick]"),
+      null,
+    );
+    assert.equal(
+      richArticle.querySelector("img").getAttribute("src"),
+      "/assets/care.jpg",
+    );
+    const listing = parseHTML(await (await request("/news")).text()).document;
+    assert.equal(
+      listing
+        .querySelector(`.brand-news-card[href="/news/${richId}"] img`)
+        .getAttribute("src"),
+      "/assets/care.jpg",
+    );
+    assert.equal(
+      (
+        await request("/api/admin/news/" + richId, "PUT", {
+          data: { ...richData, body: apiRich.body, title: "富文本再次保存" },
+          published: true,
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      JSON.parse(
+        db.prepare("SELECT data FROM items WHERE id=?").get(richId).data,
+      ).body,
+      storedRich.body,
+    );
+    for (const body of [
+      "<p><br></p>",
+      "<script>alert(1)</script>",
+      `<p>${"a".repeat(30000)}</p>`,
+    ]) {
+      assert.equal(
+        (
+          await request("/api/admin/news", "POST", {
+            data: { ...richData, body },
+            published: false,
+          })
+        ).status,
+        400,
+      );
+    }
+    assert.equal(
+      (
+        await request("/api/admin/news", "POST", {
+          data: { ...richData, bodyFormat: "javascript" },
+          published: false,
+        })
+      ).status,
+      400,
+    );
+    const legacyAfter = JSON.parse(
+      db.prepare("SELECT data FROM items WHERE id=?").get(legacyId).data,
+    );
+    assert.equal(legacyAfter.body, legacy.body);
+    assert.equal(legacyAfter.bodyFormat, "markdown");
   } finally {
     await new Promise((resolve) => server.close(resolve));
     db.close();

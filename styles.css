@@ -4550,6 +4550,52 @@ svg.icon-arrow-up-right {
   max-height: 480px;
   object-fit: cover;
 }
+.news-rich-body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1.25em auto;
+  border-radius: 12px;
+}
+.news-rich-body .ql-align-center {
+  text-align: center;
+}
+.news-rich-body .ql-align-right {
+  text-align: right;
+}
+.news-rich-body .ql-align-justify {
+  text-align: justify;
+}
+.news-rich-body [class*="ql-indent-"] {
+  margin-left: 2em;
+}
+.news-rich-body .ql-indent-2 {
+  margin-left: 4em;
+}
+.news-rich-body .ql-indent-3 {
+  margin-left: 6em;
+}
+.news-rich-body .ql-indent-4 {
+  margin-left: 8em;
+}
+.news-rich-body .ql-indent-5 {
+  margin-left: 10em;
+}
+.news-rich-body .ql-indent-6 {
+  margin-left: 12em;
+}
+.news-rich-body .ql-indent-7 {
+  margin-left: 14em;
+}
+.news-rich-body .ql-indent-8 {
+  margin-left: 16em;
+}
+.news-rich-body li[data-list="bullet"] {
+  list-style-type: disc;
+}
+.news-rich-body li[data-list="ordered"] {
+  list-style-type: decimal;
+}
 @media (max-width: 600px) {
   .news-detail-meta {
     flex-direction: column;

@@ -1,4 +1,5 @@
-const { renderText } = require("./content-text");
+const { parseHTML } = require("linkedom");
+const { newsBodyHtml } = require("./news-html");
 const { normalizeNewsData } = require("./news-data");
 const esc = (value) =>
   String(value ?? "").replace(
@@ -27,31 +28,13 @@ function publishedNews(db) {
     );
 }
 
-// Imported WeChat history contains an editorial index wrapper. Keep any
-// genuine article text an editor may add, while removing the internal
-// account/image/source notes from the public article.
-function publicNewsBody(item) {
-  return String(item.body || "")
-    .replace(/^本文收录自“[^”]+”微信公众号文章清单。\s*$/m, "")
-    .replace(/^## 原文信息\s*$/m, "")
-    .replace(/^- 发布账号：.*$/gm, "")
-    .replace(/^- 发布时间：.*$/gm, "")
-    .replace(/^- 原文图片：.*$/gm, "")
-    .replace(/^\[在微信公众号中阅读原文\]\([^\n]+\)\s*$/m, "")
-    .replace(
-      /^本文为博士园官网历史文章索引，正文与图片以微信公众号原文为准。\s*$/m,
-      "",
-    )
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
 function newsCover(item) {
-  for (const line of publicNewsBody(item).split(/\r?\n/)) {
-    const image = line
-      .trim()
-      .match(/^!\[[^\]]*\]\((\/?(?:assets|uploads)\/[a-zA-Z0-9_.-]+)\)$/);
-    if (image) return image[1].replace(/^\//, "");
-  }
+  const { document } = parseHTML(
+    `<html><body>${newsBodyHtml(item)}</body></html>`,
+  );
+  const image = document.querySelector("img[src]")?.getAttribute("src");
+  if (/^\/?(?:assets|uploads)\/[a-zA-Z0-9_.-]+$/.test(image || ""))
+    return image.replace(/^\//, "");
   return /^\/?(?:assets|uploads)\/[a-zA-Z0-9_.-]+$/.test(item.image || "")
     ? item.image.replace(/^\//, "")
     : "";
@@ -82,10 +65,9 @@ function newsPages(db) {
       publishedAt: item.publishedAt,
       modifiedAt: item.updatedAt,
       body:
-        renderText(publicNewsBody(item)).replace(
-          /src="(assets|uploads)\//g,
-          'src="/$1/',
-        ) + '<p><a href="/news">← 返回品牌资讯</a></p>',
+        '<div class="news-rich-body">' +
+        newsBodyHtml(item).replace(/src="(assets|uploads)\//g, 'src="/$1/') +
+        '</div><p><a href="/news">← 返回品牌资讯</a></p>',
     })),
   ];
 }

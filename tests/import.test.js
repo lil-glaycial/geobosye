@@ -5,6 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { createApp } = require("../server/app");
 const { setupAdmin } = require("../server/db");
+const { toCsv } = require("../server/csv-import");
 
 test("内容发布 CSV 批量导入会整体校验并写入", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bosye-import-"));
@@ -151,6 +152,9 @@ test("内容发布 CSV 批量导入会整体校验并写入", async () => {
     const legacyNews = newsRows.items.find((item) => item.title === "批量资讯");
     assert.equal(legacyNews.author, "博士园会员服务中心");
     assert.equal(legacyNews.publishedAt, "2026-11-17");
+    assert.equal(legacyNews.bodyFormat, "markdown");
+    assert.equal(legacyNews.body, "正文内容");
+    assert.equal(legacyNews.bodyHtml, "<p>正文内容</p>");
     const importNewsCsv = async (csv, filename = "new-news.csv") => {
       const data = new FormData();
       data.append("file", new Blob([csv], { type: "text/csv" }), filename);
@@ -188,6 +192,84 @@ test("内容发布 CSV 批量导入会整体校验并写入", async () => {
     );
     assert.equal(defaultNews.updatedAt, "2026-12-02");
     assert.equal(defaultNews.published, false);
+    const richImport = await importNewsCsv(
+      toCsv([
+        [
+          "作者",
+          "发布时间*",
+          "最后更新时间",
+          "资讯标题*",
+          "资讯摘要*",
+          "资讯正文*",
+          "排序",
+          "发布状态",
+          "正文格式",
+        ],
+        [
+          "编辑",
+          "2026-12-10",
+          "",
+          "HTML格式批量资讯",
+          "摘要",
+          '<h2>导入标题</h2><p><strong>加粗</strong><img src="assets/care.jpg" onerror="alert(1)"></p><script>alert(1)</script>',
+          5,
+          "已发布",
+          "html",
+        ],
+        [
+          "编辑",
+          "2026-12-10",
+          "",
+          "自动识别HTML资讯",
+          "摘要",
+          "<p>自动识别<em>斜体</em></p>",
+          6,
+          "草稿",
+          "",
+        ],
+        [
+          "编辑",
+          "2026-12-10",
+          "",
+          "明确Markdown原文",
+          "摘要",
+          "<p>字面 HTML 文本</p>",
+          7,
+          "草稿",
+          "markdown",
+        ],
+      ]),
+    );
+    assert.equal(richImport.status, 201, await richImport.clone().text());
+    const richRows = (
+      await (
+        await fetch(`${base}/api/admin/news`, {
+          headers: { Origin: base, Cookie: cookie },
+        })
+      ).json()
+    ).items;
+    const htmlNews = richRows.find((item) => item.title === "HTML格式批量资讯");
+    assert.equal(htmlNews.bodyFormat, "html");
+    assert.match(htmlNews.body, /<strong>加粗<\/strong>/);
+    assert.doesNotMatch(htmlNews.body, /script|onerror/);
+    assert.equal(htmlNews.bodyHtml, htmlNews.body);
+    assert.equal(
+      richRows.find((item) => item.title === "自动识别HTML资讯").bodyFormat,
+      "html",
+    );
+    const explicitMarkdown = richRows.find(
+      (item) => item.title === "明确Markdown原文",
+    );
+    assert.equal(explicitMarkdown.bodyFormat, "markdown");
+    assert.equal(explicitMarkdown.body, "<p>字面 HTML 文本</p>");
+    assert.match(explicitMarkdown.bodyHtml, /&lt;p&gt;/);
+    const invalidFormat = await importNewsCsv(
+      toCsv([
+        ["发布时间", "资讯标题", "资讯摘要", "资讯正文", "正文格式"],
+        ["2026-12-10", "格式错误资讯", "摘要", "正文", "javascript"],
+      ]),
+    );
+    assert.equal(invalidFormat.status, 400);
     const invalidImport = await importNewsCsv(
       [
         newsTemplateText.trim(),
@@ -204,7 +286,7 @@ test("内容发布 CSV 批量导入会整体校验并写入", async () => {
         })
       ).json()
     ).items;
-    assert.equal(afterInvalid.length, updatedRows.length);
+    assert.equal(afterInvalid.length, richRows.length);
     assert.equal(
       afterInvalid.some((item) => item.title === "应全部回滚资讯"),
       false,

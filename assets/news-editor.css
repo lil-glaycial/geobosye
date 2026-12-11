@@ -1,0 +1,190 @@
+.admin-modal:has(.news-body-editor) {
+  width: min(920px, calc(100vw - 40px));
+  max-width: calc(100vw - 40px);
+}
+.news-body-editor {
+  min-width: 0;
+  max-width: 100%;
+}
+.news-body-editor > .field-label {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-bottom: 9px;
+  color: #456153;
+  font-size: 14px;
+}
+.news-body-editor #newsRichToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 0;
+  padding: 10px;
+  border-color: #cad5cc;
+  background: #f8f9f5;
+  border-radius: 4px 4px 0 0;
+  font-family: inherit;
+}
+.news-body-editor #newsRichToolbar[hidden] {
+  display: none;
+}
+.news-body-editor .ql-toolbar .ql-formats {
+  display: flex;
+  align-items: center;
+  margin-right: 12px;
+}
+.news-body-editor .ql-toolbar .ql-formats:last-child {
+  margin-right: 0;
+}
+.news-body-editor .ql-toolbar button {
+  border: 0;
+  background: transparent;
+  border-radius: 3px;
+  min-width: 30px;
+  height: 30px;
+  padding: 5px;
+  color: #456153;
+}
+.news-body-editor .ql-toolbar button:hover,
+.news-body-editor .ql-toolbar button:focus-visible,
+.news-body-editor .ql-toolbar .ql-picker-label:focus-visible {
+  background: #e1ede7;
+  outline: 2px solid #00827b;
+  outline-offset: 1px;
+}
+.news-body-editor .ql-toolbar button.ql-undo,
+.news-body-editor .ql-toolbar button.ql-redo {
+  width: 42px;
+  font-size: 12px;
+  line-height: 20px;
+}
+.news-body-editor .ql-toolbar select {
+  display: none;
+}
+.news-body-editor .ql-toolbar .ql-picker {
+  height: 30px;
+  color: #456153;
+}
+.news-body-editor .ql-toolbar .ql-picker-label {
+  display: flex;
+  align-items: center;
+}
+.news-body-editor .ql-snow .ql-picker.ql-header {
+  width: 106px;
+}
+.news-body-editor .ql-snow .ql-picker.ql-header .ql-picker-label::before,
+.news-body-editor .ql-snow .ql-picker.ql-header .ql-picker-item::before {
+  content: attr(data-label);
+}
+.news-body-editor .ql-toolbar.is-disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.news-body-editor #newsRichEditor {
+  min-width: 0;
+  max-width: 100%;
+  border-color: #cad5cc;
+  border-radius: 0 0 4px 4px;
+  background: #fff;
+  font-family: inherit;
+}
+.news-body-editor #newsRichToolbar[hidden] + #newsRichEditor {
+  border-top: 1px solid #cad5cc;
+  border-radius: 4px;
+}
+.news-body-editor .ql-editor {
+  min-height: 300px;
+  padding: 18px 20px;
+  color: #163d40;
+  font-size: 16px;
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}
+.news-body-editor .ql-editor:focus-visible {
+  outline: 2px solid #00827b;
+  outline-offset: -2px;
+}
+.news-body-editor .ql-editor.ql-blank::before {
+  font-style: normal;
+  color: #87938d;
+}
+.news-body-editor .ql-editor[contenteditable="false"] {
+  background: #f8f9f5;
+}
+.news-body-editor .ql-editor img {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  margin: 8px 0;
+  vertical-align: middle;
+  border-radius: 3px;
+}
+.news-body-editor .ql-editor h1,
+.news-body-editor .ql-editor h2,
+.news-body-editor .ql-editor h3,
+.news-body-editor .ql-editor h4 {
+  margin: 12px 0 6px;
+  line-height: 1.5;
+}
+.news-body-editor .ql-editor blockquote {
+  margin: 12px 0;
+  padding: 5px 14px;
+  border-color: #7cae9b;
+  color: #547267;
+  background: #f3f8f4;
+}
+.news-body-editor .news-body-toolbar {
+  margin-top: 10px;
+}
+.news-body-editor .ql-tooltip {
+  max-width: calc(100% - 12px);
+  white-space: normal;
+  box-shadow: 0 2px 12px #163d401c;
+}
+.news-body-editor .ql-tooltip::before {
+  content: "链接地址：";
+}
+.news-body-editor .ql-tooltip[data-mode="link"]::before {
+  content: "请输入链接：";
+}
+.news-body-editor .ql-tooltip a.ql-action::after {
+  content: "修改";
+}
+.news-body-editor .ql-tooltip.ql-editing a.ql-action::after {
+  content: "保存";
+}
+.news-body-editor .ql-tooltip a.ql-remove::before {
+  content: "移除";
+}
+.news-body-editor .ql-tooltip a.ql-preview {
+  max-width: 220px;
+}
+.news-body-editor .ql-tooltip input[type="text"] {
+  width: 220px;
+  max-width: 100%;
+  padding: 3px 6px !important;
+  font-size: 13px !important;
+}
+@media (max-width: 600px) {
+  .admin-modal:has(.news-body-editor) {
+    padding: 24px 18px;
+  }
+  .news-body-editor #newsRichToolbar {
+    padding: 7px;
+  }
+  .news-body-editor .ql-toolbar .ql-formats {
+    margin-right: 7px;
+  }
+  .news-body-editor .ql-editor {
+    min-height: 280px;
+    padding: 14px;
+    font-size: 15px;
+  }
+  .news-body-editor .news-body-count {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+  .news-body-editor .ql-tooltip input[type="text"] {
+    width: 155px;
+  }
+}

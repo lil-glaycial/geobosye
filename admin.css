@@ -1824,7 +1824,15 @@ button:disabled {
   margin: 0;
 }
 .required {
-  color: #a56f3f;
+  color: #bf3228;
+}
+.field-label {
+  display: block;
+}
+.field-label > .required {
+  display: inline;
+  margin-left: 3px;
+  white-space: nowrap;
 }
 .site-form {
   padding: 28px;
